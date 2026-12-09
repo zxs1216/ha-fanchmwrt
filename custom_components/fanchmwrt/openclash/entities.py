@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Callable
 from typing import Any
 
@@ -17,7 +16,6 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.components.button import ButtonEntity
-from homeassistant.components.select import SelectEntity
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, EntityCategory
@@ -27,7 +25,7 @@ from homeassistant.helpers.typing import StateType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ..const import DOMAIN
-from .coordinator import SELECTABLE_GROUPS, OpenClashCoordinator, OpenClashData
+from .coordinator import OpenClashCoordinator, OpenClashData
 from .subscription import Subscription
 
 
@@ -35,10 +33,6 @@ def openclash_device_id(entry: ConfigEntry) -> str:
     """OpenClash 设备在 device registry 中使用的标识符。"""
     return f"{entry.data.get(CONF_HOST, 'router')}_openclash"
 
-
-def group_entity_id(group: str) -> str:
-    """把带 emoji 的组名转成稳定的 unique_id 片段。"""
-    return hashlib.sha1(group.encode("utf-8")).hexdigest()[:10]
 
 
 def _device_info(entry: ConfigEntry, target: str) -> DeviceInfo:
@@ -164,54 +158,18 @@ class FanchmWrtOpenClashButton(FanchmWrtOcEntity, ButtonEntity):
         key: str,
         name: str,
         icon: str = "mdi:refresh",
+        press_fn: callable = None,
     ) -> None:
         super().__init__(coordinator, entry, key, name, "openclash")
         self._attr_icon = icon
+        self._press_fn = press_fn
 
     async def async_press(self) -> None:
-        await self.coordinator.client.async_flush_dns_cache()
-        await self.coordinator.async_request_refresh()
-
-
-class FanchmWrtOpenClashSelect(FanchmWrtOcEntity, SelectEntity):
-    """分流组当前节点选择。"""
-
-    _attr_entity_category = EntityCategory.CONFIG
-    _attr_icon = "mdi:server-network"
-
-    def __init__(
-        self,
-        coordinator: OpenClashCoordinator,
-        entry: ConfigEntry,
-        group: str,
-    ) -> None:
-        super().__init__(
-            coordinator,
-            entry,
-            f"oc_group_{group_entity_id(group)}",
-            f"{group} 节点",
-            "openclash",
-        )
-        self._group = group
-
-    @property
-    def options(self) -> list[str]:
-        data = self.coordinator.data
-        options = list(((data.groups.get(self._group) or {}).get("all") or [])) if data else []
-        return options or ["—"]
-
-    @property
-    def current_option(self) -> str | None:
-        data = self.coordinator.data
-        if data is None:
-            return None
-        return (data.groups.get(self._group) or {}).get("now")
-
-    async def async_select_option(self, option: str) -> None:
-        if option not in self.options or option == "—":
-            return
-        await self.coordinator.client.async_select_node(self._group, option)
-        await self.coordinator.async_request_refresh()
+        if self._press_fn:
+            await self._press_fn(self.coordinator)
+        else:
+            await self.coordinator.client.async_flush_dns_cache()
+            await self.coordinator.async_request_refresh()
 
 
 def openclash_sensors(
@@ -256,7 +214,14 @@ def openclash_sensors(
                 "分流组": "🚀 节点选择",
                 "模式": d.mode,
                 "活动连接": d.connections,
+                "延时": f"{d.current_node_delay} ms" if d.current_node_delay else None,
             },
+        ),
+        FanchmWrtOpenClashSensor(
+            coordinator, entry,
+            key="oc_current_node_delay", name="当前节点延时",
+            value_fn=lambda d: d.current_node_delay, unit="ms",
+            icon="mdi:speedometer",
         ),
         FanchmWrtOpenClashSensor(
             coordinator, entry,
@@ -353,7 +318,12 @@ def openclash_subscription_sensor(
 
     def attributes(data: OpenClashData) -> dict[str, Any]:
         item = plan(data)
-        return _subscription_attrs(item) if item else {}
+        attrs = _subscription_attrs(item) if item else {}
+        # 添加主节点
+        main_node = data.subscription_main_nodes.get(key)
+        if main_node:
+            attrs["主节点"] = main_node
+        return attrs
 
     return FanchmWrtOpenClashSensor(
         coordinator, entry,
@@ -386,11 +356,33 @@ def openclash_binary_sensors(
 def openclash_buttons(
     coordinator: OpenClashCoordinator, entry: ConfigEntry
 ) -> list[FanchmWrtOpenClashButton]:
+    async def _restart(coord):
+        ssh = coord._ssh
+        import paramiko  # noqa: PLC0415
+
+        def _do_restart():
+            client = paramiko.SSHClient()
+            client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            client.connect(ssh["host"], username=ssh["username"], password=ssh["password"], timeout=10)
+            _, stdout, _ = client.exec_command("/etc/init.d/openclash restart", timeout=10)
+            exit_code = stdout.channel.recv_exit_status()
+            client.close()
+            return exit_code == 0
+
+        success = await coord.hass.async_add_executor_job(_do_restart)
+        if success:
+            await coord.async_request_refresh()
+
     return [
         FanchmWrtOpenClashButton(
             coordinator, entry,
             key="oc_flush_dns", name="刷新 DNS 缓存", icon="mdi:refresh",
-        )
+        ),
+        FanchmWrtOpenClashButton(
+            coordinator, entry,
+            key="oc_restart", name="重启 OpenClash", icon="mdi:restart",
+            press_fn=_restart,
+        ),
     ]
 
 

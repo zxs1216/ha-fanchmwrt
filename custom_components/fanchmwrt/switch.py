@@ -35,6 +35,7 @@ from .const import (
     CONF_TRACK_WIRED,
     DATA_CLIENT,
     DATA_COORDINATOR,
+    DATA_OPENCLASH,
     DEFAULT_SKIP_RANDOM_MAC,
     DEFAULT_TRACK_DEVICES,
     DEFAULT_TRACK_WIRED,
@@ -88,6 +89,12 @@ async def async_setup_entry(
         DATA_COORDINATOR
     ]
     client: OpenWrtClient = hass.data[DOMAIN][entry.entry_id][DATA_CLIENT]
+
+    # OpenClash 启停开关（如果存在 OpenClash 条目）
+    if DATA_OPENCLASH in hass.data[DOMAIN][entry.entry_id]:
+        from .openclash import OpenClashCoordinator
+        oc_coordinator: OpenClashCoordinator = hass.data[DOMAIN][entry.entry_id][DATA_OPENCLASH]
+        async_add_entities([OpenClashSwitch(oc_coordinator, entry)])
 
     tracked_keys: set[str] = set()
 
@@ -181,6 +188,68 @@ async def async_setup_entry(
                     continue
 
     hass.add_job(_async_cleanup_entities)
+
+
+class OpenClashSwitch(SwitchEntity):
+    """OpenClash 启停开关。"""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_icon = "mdi:power"
+    _attr_has_entity_name = True
+
+    def __init__(self, coordinator, entry: ConfigEntry) -> None:
+        self.coordinator = coordinator
+        self._attr_unique_id = f"{entry.entry_id}_oc_power"
+        self._attr_name = "OpenClash 运行"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"{entry.data.get(CONF_HOST, 'router')}_openclash")},
+        )
+
+    @property
+    def is_on(self) -> bool:
+        """根据 mihomo API 是否可达判断运行状态。"""
+        data = self.coordinator.data
+        return bool(data and data.proxies)
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.last_update_success
+
+    async def async_turn_on(self, **kwargs) -> None:
+        """启动 OpenClash。"""
+        ssh = self.coordinator._ssh
+        import paramiko  # noqa: PLC0415
+
+        def _start():
+            client = paramiko.SSHClient()
+            client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            client.connect(ssh["host"], username=ssh["username"], password=ssh["password"], timeout=10)
+            _, stdout, _ = client.exec_command("/etc/init.d/openclash start", timeout=10)
+            exit_code = stdout.channel.recv_exit_status()
+            client.close()
+            return exit_code == 0
+
+        success = await self.coordinator.hass.async_add_executor_job(_start)
+        if success:
+            await self.coordinator.async_request_refresh()
+
+    async def async_turn_off(self, **kwargs) -> None:
+        """停止 OpenClash。"""
+        ssh = self.coordinator._ssh
+        import paramiko  # noqa: PLC0415
+
+        def _stop():
+            client = paramiko.SSHClient()
+            client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            client.connect(ssh["host"], username=ssh["username"], password=ssh["password"], timeout=10)
+            _, stdout, _ = client.exec_command("/etc/init.d/openclash stop", timeout=10)
+            exit_code = stdout.channel.recv_exit_status()
+            client.close()
+            return exit_code == 0
+
+        success = await self.coordinator.hass.async_add_executor_job(_stop)
+        if success:
+            await self.coordinator.async_request_refresh()
 
 
 __all__ = [

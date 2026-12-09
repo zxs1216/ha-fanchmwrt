@@ -26,15 +26,6 @@ from .subscription import Subscription, async_fetch_subscriptions
 
 _LOGGER = logging.getLogger(__name__)
 
-# 计划书中需要独立控制的五个分流组
-SELECTABLE_GROUPS: tuple[str, ...] = (
-    "🚀 节点选择",
-    "🎯 Gemini",
-    "🎯 TikTok",
-    "🎯 Discord",
-    "🎯 X",
-)
-
 MAIN_GROUP = "🚀 节点选择"
 
 
@@ -43,8 +34,8 @@ class OpenClashData:
     """一次轮询得到的 OpenClash 与网络诊断快照。"""
 
     proxies: dict[str, dict[str, Any]] = field(default_factory=dict)
-    groups: dict[str, dict[str, Any]] = field(default_factory=dict)
     current_node: str | None = None
+    current_node_delay: int | None = None  # 当前节点延时（毫秒）
     version: str | None = None
     mode: str | None = None
     up_rate: int = 0
@@ -63,6 +54,8 @@ class OpenClashData:
     sub_remaining: float | None = None
     sub_percent: float | None = None
     subscriptions: tuple[Subscription, ...] = ()
+    # 每个订阅的主节点
+    subscription_main_nodes: dict[str, str | None] = field(default_factory=dict)
 
 
 class OpenClashCoordinator(DataUpdateCoordinator[OpenClashData]):
@@ -149,8 +142,21 @@ class OpenClashCoordinator(DataUpdateCoordinator[OpenClashData]):
             return data
 
         data.proxies = proxies
-        data.groups = {name: proxies[name] for name in SELECTABLE_GROUPS if name in proxies}
         data.current_node = (proxies.get(MAIN_GROUP) or {}).get("now")
+
+        # 获取当前节点延时
+        if data.current_node:
+            try:
+                delay = await self.client.async_get_proxy_delay(data.current_node)
+                data.current_node_delay = delay
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("Current node delay test failed: %s", err)
+
+        # 每个订阅的主节点（从代理组读取）
+        for sub in data.subscriptions:
+            if sub.profile in proxies:
+                main_node = proxies[sub.profile].get("now")
+                data.subscription_main_nodes[sub.key] = main_node
 
         try:
             traffic = await self.client.async_get_traffic()

@@ -135,3 +135,64 @@ class MihomoClient:
     async def async_flush_dns_cache(self) -> None:
         """清空 Fake-IP / DNS 缓存。"""
         await self._request("POST", "/cache/fakeip/flush")
+
+    async def async_get_proxy_delay(
+        self, proxy_name: str, test_url: str = "http://www.gstatic.com/generate_204", timeout: int = 5000
+    ) -> int | None:
+        """测试指定节点延时（毫秒），失败返回 None。"""
+        try:
+            data = await self._request(
+                "GET", f"/proxies/{quote(proxy_name, safe='')}/delay", params={"url": test_url, "timeout": str(timeout)}
+            )
+            return int(data.get("delay") or 0) if data else None
+        except Exception as err:
+            _LOGGER.debug("Proxy %s delay test failed: %s", proxy_name, err)
+            return None
+
+    async def async_restart_openclash(self, ssh_host: str, ssh_user: str, ssh_password: str) -> bool:
+        """通过 SSH 执行 /etc/init.d/openclash restart，返回成功与否。"""
+        try:
+            import paramiko  # noqa: PLC0415
+
+            client = paramiko.SSHClient()
+            client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            client.connect(ssh_host, username=ssh_user, password=ssh_password, timeout=10)
+            _, stdout, stderr = client.exec_command("/etc/init.d/openclash restart", timeout=10)
+            exit_code = stdout.channel.recv_exit_status()
+            client.close()
+            return exit_code == 0
+        except Exception as err:
+            _LOGGER.error("OpenClash restart via SSH failed: %s", err)
+            return False
+
+    async def async_start_openclash(self, ssh_host: str, ssh_user: str, ssh_password: str) -> bool:
+        """通过 SSH 启动 OpenClash。"""
+        try:
+            import paramiko  # noqa: PLC0415
+
+            client = paramiko.SSHClient()
+            client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            client.connect(ssh_host, username=ssh_user, password=ssh_password, timeout=10)
+            _, stdout, stderr = client.exec_command("/etc/init.d/openclash start", timeout=10)
+            exit_code = stdout.channel.recv_exit_status()
+            client.close()
+            return exit_code == 0
+        except Exception as err:
+            _LOGGER.error("OpenClash start via SSH failed: %s", err)
+            return False
+
+    async def async_stop_openclash(self, ssh_host: str, ssh_user: str, ssh_password: str) -> bool:
+        """通过 SSH 停止 OpenClash。"""
+        try:
+            import paramiko  # noqa: PLC0415
+
+            client = paramiko.SSHClient()
+            client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            client.connect(ssh_host, username=ssh_user, password=ssh_password, timeout=10)
+            _, stdout, stderr = client.exec_command("/etc/init.d/openclash stop", timeout=10)
+            exit_code = stdout.channel.recv_exit_status()
+            client.close()
+            return exit_code == 0
+        except Exception as err:
+            _LOGGER.error("OpenClash stop via SSH failed: %s", err)
+            return False
