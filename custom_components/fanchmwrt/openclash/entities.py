@@ -1,7 +1,7 @@
 """Entities for the two FanchmWrt main entries (v4).
 
 - Router 条目：控制 / 传感器 / 诊断三块；诊断块新增外网连通、网关延迟、DNS 耗时。
-- OpenClash 条目：代理（分流组节点选择、刷新 DNS 缓存）、运行状态、流量、DNS 健康。
+- OpenClash 条目：代理（刷新 DNS 缓存、重启 OpenClash）、运行状态（启停开关）、流量、DNS 健康。
 
 实体名直接使用中文，避免翻译键缺失造成英文回退。
 """
@@ -185,7 +185,7 @@ def openclash_sensors(
             value_fn=lambda d: d.sub_remaining, unit="GB",
             icon="mdi:gauge", require_api=False,
             attrs_fn=lambda d: {
-                "subscriptions": [_subscription_attrs(sub) for sub in d.subscriptions],
+                "subscriptions": [_subscription_attrs(sub, d) for sub in d.subscriptions],
             },
         ),
         FanchmWrtOpenClashSensor(
@@ -211,7 +211,6 @@ def openclash_sensors(
             key="oc_current_node", name="当前节点",
             value_fn=lambda d: d.current_node, icon="mdi:server-network",
             attrs_fn=lambda d: {
-                "分流组": "🚀 节点选择",
                 "模式": d.mode,
                 "活动连接": d.connections,
                 "延时": f"{d.current_node_delay} ms" if d.current_node_delay else None,
@@ -286,9 +285,9 @@ def openclash_sensors(
     ]
 
 
-def _subscription_attrs(sub: Subscription) -> dict[str, Any]:
+def _subscription_attrs(sub: Subscription, data: OpenClashData | None = None) -> dict[str, Any]:
     traffic = sub.traffic
-    return {
+    attrs = {
         "name": sub.name,
         "profile": sub.profile,
         "active": sub.active,
@@ -300,6 +299,11 @@ def _subscription_attrs(sub: Subscription) -> dict[str, Any]:
         "percent": traffic.percent if traffic else None,
         "expires_at": traffic.expires_at if traffic else None,
     }
+    # 主节点：mihomo API 只暴露当前加载配置的代理组，
+    # 因此只有 active 订阅能取到主节点，其余订阅无节点数据。
+    if data is not None and sub.active:
+        attrs["main_node"] = data.current_node
+    return attrs
 
 
 def openclash_subscription_sensor(
@@ -318,12 +322,7 @@ def openclash_subscription_sensor(
 
     def attributes(data: OpenClashData) -> dict[str, Any]:
         item = plan(data)
-        attrs = _subscription_attrs(item) if item else {}
-        # 添加主节点
-        main_node = data.subscription_main_nodes.get(key)
-        if main_node:
-            attrs["主节点"] = main_node
-        return attrs
+        return _subscription_attrs(item, data) if item else {}
 
     return FanchmWrtOpenClashSensor(
         coordinator, entry,

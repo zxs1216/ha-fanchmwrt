@@ -203,11 +203,13 @@ class FanchmWrtOverviewCard extends HTMLElement {
       const remaining = plan.unlimited ? "不限量" : quota(plan.remaining);
       const percent = Number.isFinite(plan.percent) ? `${plan.percent}%` : "—";
       const date = plan.expires_at ? new Date(plan.expires_at * 1000).toLocaleDateString("zh-CN") : "—";
+      const mainNode = plan.main_node;
       const details = plan.has_userinfo
         ? `已用 ${quota(plan.used)} · 总量 ${plan.unlimited ? "不限量" : quota(plan.total)} · 使用率 ${percent} · 到期 ${date}`
         : "";
       return `<div class="tile"><div class="label">${esc(title)}${plan.active ? "（当前）" : ""}</div>` +
         `<div class="plan-remaining">${esc(plan.has_userinfo ? `剩余 ${remaining}` : "暂无流量数据")}</div>` +
+        (mainNode ? `<div class="plan-details">主节点：${esc(mainNode)}</div>` : "") +
         (details ? `<div class="plan-details">${esc(details)}</div>` : "") + `</div>`;
     }).join("");
   }
@@ -239,14 +241,6 @@ class FanchmWrtOverviewCard extends HTMLElement {
         html += this._subscriptionTiles(plans);
       } else {
         for (const item of group.items) html += this._tile(item);
-      }
-      html += `</div></div>`;
-    }
-
-    if (Array.isArray(cfg.group_entities) && cfg.group_entities.length) {
-      html += `<div class="group"><h2>分流组当前节点</h2><div class="grid">`;
-      for (const item of cfg.group_entities) {
-        html += this._tile({ label: item.label, small: true }, item.entity);
       }
       html += `</div></div>`;
     }
@@ -334,13 +328,6 @@ window.FANCHMWRT_CARD_CONFIG = {
       sub_used: "sensor.yi_yong_liu_liang_openclash",
       sub_percent: "sensor.liu_liang_shi_yong_lu_openclash",
     },
-    group_entities: [
-      { label: "🚀 节点选择", entity: "select.jie_dian_xuan_ze_jie_dian_openclash" },
-      { label: "🎯 Gemini", entity: "select.gemini_jie_dian_openclash" },
-      { label: "🎯 TikTok", entity: "select.tiktok_jie_dian_openclash" },
-      { label: "🎯 Discord", entity: "select.discord_jie_dian_openclash" },
-      { label: "🎯 X", entity: "select.x_jie_dian_openclash" },
-    ],
     actions: [
       {
         label: "清理 DNS 缓存",

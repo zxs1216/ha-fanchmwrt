@@ -26,7 +26,19 @@ from .subscription import Subscription, async_fetch_subscriptions
 
 _LOGGER = logging.getLogger(__name__)
 
-MAIN_GROUP = "🚀 节点选择"
+
+def find_main_group(proxies: dict[str, dict[str, Any]]) -> str | None:
+    """动态识别主选择组：优先名字含「节点选择」的组，否则取第一个 Select 组。
+
+    不同订阅配置的组名 emoji 可能不同（🚀 / ⚡ 等），不能硬编码。
+    """
+    for name, info in proxies.items():
+        if "节点选择" in name:
+            return name
+    for name, info in proxies.items():
+        if isinstance(info, dict) and info.get("type") == "Select":
+            return name
+    return None
 
 
 @dataclass
@@ -54,8 +66,6 @@ class OpenClashData:
     sub_remaining: float | None = None
     sub_percent: float | None = None
     subscriptions: tuple[Subscription, ...] = ()
-    # 每个订阅的主节点
-    subscription_main_nodes: dict[str, str | None] = field(default_factory=dict)
 
 
 class OpenClashCoordinator(DataUpdateCoordinator[OpenClashData]):
@@ -142,7 +152,9 @@ class OpenClashCoordinator(DataUpdateCoordinator[OpenClashData]):
             return data
 
         data.proxies = proxies
-        data.current_node = (proxies.get(MAIN_GROUP) or {}).get("now")
+        # 动态识别主组（不同订阅组名 emoji 不同，不能硬编码）
+        main_group = find_main_group(proxies)
+        data.current_node = (proxies.get(main_group) or {}).get("now") if main_group else None
 
         # 获取当前节点延时
         if data.current_node:
@@ -151,12 +163,6 @@ class OpenClashCoordinator(DataUpdateCoordinator[OpenClashData]):
                 data.current_node_delay = delay
             except Exception as err:  # noqa: BLE001
                 _LOGGER.debug("Current node delay test failed: %s", err)
-
-        # 每个订阅的主节点（从代理组读取）
-        for sub in data.subscriptions:
-            if sub.profile in proxies:
-                main_node = proxies[sub.profile].get("now")
-                data.subscription_main_nodes[sub.key] = main_node
 
         try:
             traffic = await self.client.async_get_traffic()
